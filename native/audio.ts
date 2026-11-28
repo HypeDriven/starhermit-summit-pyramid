@@ -39,7 +39,6 @@ export function loadSfx(): void {
       if (list.length) banks.set(ev, new SoundBank({ clips: list, order: "sequence", bus: "effects" })); // each event alternates between its clips
     });
   }
-  void renderSynthesis();
 }
 export function play(ev: Sfx): void {
   try { banks.get(ev)?.play(); } catch { /* the mixer is full this frame */ }
@@ -117,7 +116,17 @@ export function tick(now: number): void {
 }
 
 /** Each frame: the ambience voice, once the mixer runs and its render is in. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    void renderSynthesis();
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running") return;
   if (ambWanted && ambClip && !ambVoice) {
     try { ambVoice = playClip(ambClip, { bus: "music", gain: AMB / FX, loop: true }); } catch { ambVoice = null; }
