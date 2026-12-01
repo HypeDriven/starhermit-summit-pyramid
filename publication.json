@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T09:42:10.644889+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:50:05.690085+00:00",
+    "coverArtUpdatedAt": "2026-12-01T22:17:33.319644+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:50:05.679883+00:00",
+      "deployedAt": "2026-12-01T22:17:33.308219+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Remove exposed card pairs that add up to the target value and clear the pyramid before the stock runs out.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:50:05.984Z",
-  "sourceCommit": "15c95bad3734d832a1ff1789d8bf8ff4427d2351",
-  "bytesReceived": 2051554,
-  "archiveSha256": "1a59395e8a925705c1850d5be6fc89778e6d1d681fbeb5e987f963a870b9c1d8",
+  "publishedAt": "2026-12-01T22:17:33.402Z",
+  "sourceCommit": "fae8f134df4ee3a300059e34580bc07e67d78b82",
+  "bytesReceived": 2050745,
+  "archiveSha256": "009a1af3c3f87f51aa73311a651013ce299cda24bfb248877a00671896706f2f",
   "indexSha256": "77e3762d3e230aac3b1c411b6fa74a8e11f626e2d6e9ea531a7d5a4e4b628f7e",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2051554,
+    "bytesReceived": 2050745,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
