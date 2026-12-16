@@ -7,6 +7,7 @@ game.js
 server.js
 spec.md
 knownissues.md
+todo.md
 LICENSE.md
 coverart.png
 sfx/manifest.json
@@ -17,3 +18,5 @@ data/
 # Monolith locale tables. The game loads assets/l10n/<kind>/<locale>.json.
 assets/localization/common.json
 assets/strings.json
+
+out/

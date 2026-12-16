@@ -3,7 +3,7 @@
 A single-player pyramid solitaire on a desert night: remove pairs of uncovered
 cards that total 14 and clear the 28-card pyramid before the stock runs out.
 It is a StarHermit engine script game (TypeScript on the host API), pinned to
-engine **1.55.0** with `engine.minor=55`, played natively by the StarHermit
+engine **1.57.0** with `engine.minor=57`, played natively by the StarHermit
 client and in browsers by the engine's web runtime from one package.
 
 ## Rules (rules.js, unchanged)
@@ -15,7 +15,7 @@ client and in browsers by the engine's web runtime from one package.
   exposed pyramid card. With the stock empty the waste may be recycled a
   limited number of times (2 by default).
 - The round is won when the pyramid is empty, lost when a move limit is hit or
-  no stock, no recycle and no pair remain. Undo steps back one command.
+  no stock, no recycle and no pair remain. Undo steps back one command; Redo replays the moves just undone until a new move is made.
 - Score: +100 a pair, +1000 for the clear, +10 an unused stock card, +100 an
   unused recycle, −25 an invalid action.
 
@@ -27,9 +27,12 @@ client and in browsers by the engine's web runtime from one package.
 - **Journey**: 40 stages (tiers 1–5, recycles 3/2/1, a mastery stage every
   tenth), unlocked in order; stage 1 replays the first lesson for newcomers.
 - **Daily**: one seed per UTC day from the platform clock (`serverNow()`;
-  the device clock offline), ranked.
+  the device clock offline), ranked. The Daily screen is a month calendar
+  (see *Daily calendar*).
 - **Practice**: Foothill / Ridge / Summit (3/2/1 recycles), an optional
-  numeric seed, unranked.
+  numeric seed, unranked. Winnable only draws from 128 seeds proven to clear
+  within Summit’s one-recycle limit. The filter accepts manual seeds from the
+  same catalog.
 - **Challenge**: Forty Moves, One Pass, Speed Ascent, Thin Air.
 - **Score chase**: a random deal, ranked.
 
@@ -42,7 +45,7 @@ Sunrises, Half the Sky, Long Trail.
 - **Title** over the dune hero view (camera toward the moon): Play, How to
   play, Settings, Leaderboard, Sign in with StarHermit (guests), Invite a
   friend (signed in), Resume last game (when a round was left unfinished).
-- **Modes, Journey (stage grid), Practice (difficulties + seed field),
+- **Modes, Journey (stage grid), Practice (difficulties, Winnable only, and seed field),
   Challenge, Pause, Results (score breakdown, achievements, the ranked note
   and leaderboard rank), How to play, Settings, Leaderboards** are dialogs
   over the dimmed tableau. Escape or Back on a menu goes back; on Pause it
@@ -151,12 +154,14 @@ into clips. Captions (when on) name each sound.
 ## Checks
 
 - `npm run test:unit`: rules, content, server and replay validation
-  (`test.js`), the save model, localization in all nine locales, the
+  (`test.js`), the save model, localization, and the
   generated scripts against the rules.
 - `npm run test:native`: web index up to date, `tsc`, `starhermit check` with
   no warnings, and the play scripts (`npm run plays` regenerates three):
   Practice 4242 won by mouse, the five lessons by finger on a DPR-3 phone,
-  Practice Foothill won by keys in short landscape, the menus.
+  Practice Foothill won by keys in short landscape, the menus, and a verified
+  deal cleared by touch. `node tools/winning-deals.mjs --tape` verifies the
+  catalog and regenerates its touch replay.
 - `npm run test:browser`: the packaged game in GPU Chrome at desktop, phone
   and landscape (lessons, a full Practice win, pause, finger play).
 
@@ -176,9 +181,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.57.0
 
-Browser play uses the WebGPU-only StarHermit 1.55.0 web runtime. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the WebGPU-only StarHermit 1.57.0 web runtime. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -190,4 +195,61 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+On engine 1.57.0 (host API minor 57), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+
+## Redo, stuck hint and Auto finish
+
+- Redo is a tray button and the `redo` action (Y). The rules keep a redo stack
+  (`state.redo`) that a new move clears and that older saves read as empty.
+- When no pair is in view and the stock or waste can still move, and the player
+  has not acted for 2.5 s, Draw or Recycle lights up and the hint is toasted and
+  announced once for that position.
+- Auto finish appears in the tray when every card left in the pyramid is
+  uncovered and the cards pair up to 14; it plays those pairs one by one
+  (`app/extras.js finishPlan`) as ordinary scored moves.
+
+## Daily calendar, crowns and tasks
+
+- Modes › Daily opens a month calendar (back 12 months, never forward). Today
+  starts the ranked Daily; a past day replays that day's pyramid unranked and
+  records no crown. Clearing the live day earns its crown (★ on the calendar).
+- Ten crowns in a month earn the month trophy; the panel shows crowns / 10.
+- Five tasks apply to each day's cleared round and accumulate across attempts:
+  at most one recycle, 60 moves or fewer, no recycle, under 3 minutes, no
+  undo or redo. The results screen and the calendar tick the ones met.
+- The save holds `days` (`{crown, score, tasks[5]}` per `YYYY-MM-DD`) and
+  `stats.seconds`; both merge between devices (crowns OR, best score, tasks OR).
+- A ranked Daily also posts to the `daily` leaderboard (score-script.js,
+  `resetSchedule: daily`); Leaderboards lists its top entries, or the player's
+  own score of the day offline.
+
+## Statistics
+
+Modes › Statistics lists games played, wins, win rate, best score and average
+time (play time of every finished round, paused time excluded).
+
+## Rewind and solved line
+
+A lost round's results offer *Rewind to last winnable position* (undoes back to
+the latest position from which `solve` finds a clear, then play continues
+unrecorded) and *Watch a solved line* (replays a clear of the deal from the
+first card, unrecorded). Both say so when the search (a node budget) finds no
+winning line.
+
+## Daily boards for moves and time
+
+A cleared ranked Daily also posts its move count to `daily-moves` (fewest
+wins) and its play time to `daily-time` (fastest wins); both reset each UTC day
+with the seed. Leaderboards lists the day's top five of each beneath the score
+board.
+
+## Play feedback
+
+- Selecting a first card toasts the rank that completes 14 ("Pair it with a K.").
+- Removing pairs in a row without a draw, recycle, undo or invalid action shows
+  "Streak ×n" in the top bar from the second pair; the score itself is unchanged.
+- Once the lessons are done the title screen offers "Play today's Daily" with
+  the day's tasks met out of five.
+- The results screen lists moves and play time, and flags "New personal best!"
+  when a recorded score beats the mode's earlier best.
+- A new round clears any hint toast left from the previous one.

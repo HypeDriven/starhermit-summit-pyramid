@@ -9,6 +9,7 @@ import "../rules.js";
 import "../content.js";
 import * as loc from "../app/loc.js";
 import * as save from "../app/save.js";
+import * as extras from "../app/extras.js";
 
 export type Zone = "pyramid" | "waste" | "stock";
 export interface CardRef { zone: Zone; index?: number }
@@ -16,9 +17,9 @@ export interface Options { recycles: number; moveLimit: number | null }
 export interface State {
   v: number; seed: number; options: Options; pyramid: (number | null)[]; stock: number[]; waste: number[];
   recyclesLeft: number; removedPairs: number; moves: number; invalid: number; tick: number;
-  status: "active" | "won" | "lost"; history: State[];
+  status: "active" | "won" | "lost"; history: State[]; redo?: State[];
 }
-export interface Command { type: "remove" | "draw" | "recycle" | "undo"; cards?: CardRef[]; id?: string }
+export interface Command { type: "remove" | "draw" | "recycle" | "undo" | "redo"; cards?: CardRef[]; id?: string }
 export interface Action { type: "remove" | "draw" | "recycle"; cards?: CardRef[] }
 export interface Terminal { over: boolean; won: boolean; reason: "pyramid-cleared" | "move-limit" | "no-moves" | "in-progress" }
 export interface Score { pairs: number; clearBonus: number; stockBonus: number; recycleBonus: number; invalidPenalty: number; total: number }
@@ -53,14 +54,20 @@ export const C = (globalThis as unknown as { SummitContent: ContentApi }).Summit
 
 export interface RoundCfg {
   mode: string; label: string; seed: number; options?: Partial<Options>; themeId?: string; stageId?: string; ranked: boolean; tutorial?: boolean;
+  winnableOnly?: true;
+  /** The Daily's UTC day ("YYYY-MM-DD") a daily round plays. */
+  dayId?: string;
+  /** A solved line played back by the game: nothing is recorded. */
+  replay?: true;
 }
-export interface Snapshot { cfg: RoundCfg; state: State; commands: Command[]; used: string[] }
+export interface Snapshot { cfg: RoundCfg; state: State; commands: Command[]; used: string[]; elapsed?: number }
+export interface DayRecord { crown: boolean; score: number; tasks: number[] }
 export interface SaveDoc {
   version: number; settings: { tutorialDone: boolean }; journey: { unlocked: number; completed: Record<string, number> };
   achievements: Record<string, number>; best: Record<string, { score: number; seed: number }>;
-  stats: { wins: number; losses: number; streak: number; totalPairs: number }; snapshot: Snapshot | null;
+  stats: { wins: number; losses: number; streak: number; totalPairs: number; seconds: number }; days: Record<string, DayRecord>; snapshot: Snapshot | null;
 }
-export interface GameOptions { captions: boolean; cvd: "default" | "deuter" | "tritan"; leftHanded: boolean; domBoard: boolean }
+export interface GameOptions { captions: boolean; cvd: "default" | "deuter" | "tritan"; leftHanded: boolean; domBoard: boolean; practiceWinnableOnly: boolean }
 interface SaveApi {
   defaultSave(): SaveDoc; normalize(raw: unknown): SaveDoc; mergeSaves(a: unknown, b: unknown): SaveDoc; sameSave(a: unknown, b: unknown): boolean;
   readForeign(text: string): SaveDoc | null;
@@ -73,3 +80,20 @@ interface LocApi {
   modeLabel(cfg: RoundCfg | null): string; bestKeyLabel(k: string): string;
 }
 export const Loc = loc as unknown as LocApi;
+
+interface ExtrasApi {
+  Search: new (s: State, budget?: number) => { step(max: number): string; line: Command[]; status: string };
+  Rewind: new (s: State, budget?: number) => { step(max: number): string; result: number | null | undefined };
+  solve(s: State, budget?: number): Command[] | null;
+  lastWinnableUndos(s: State, budget?: number): number | null;
+  finishPlan(s: State): Command[] | null;
+  TASK_COUNT: number; MOVE_CAP: number; CLOCK_SECONDS: number; TROPHY_CROWNS: number;
+  dailyTasks(s: State, commands: Command[], seconds: number): boolean[];
+  taskCount(day: DayRecord | undefined): number;
+  recordDay(prev: DayRecord | undefined, score: number, tasks: boolean[]): DayRecord;
+  monthOf(id: string): string; shiftMonth(month: string, delta: number): string;
+  monthDays(month: string): { first: number; days: string[] }; crownsIn(days: Record<string, DayRecord>, month: string): number;
+  summarize(save: SaveDoc): { games: number; wins: number; rate: number; best: number; avgSeconds: number };
+  clock(seconds: number): string;
+}
+export const Extras = extras as unknown as ExtrasApi;

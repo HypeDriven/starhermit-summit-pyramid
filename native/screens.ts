@@ -37,16 +37,16 @@ import { frame } from "starhermit:engine";
 import { requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { C, Loc, R, SaveModel, type CardRef } from "./game.ts";
+import { C, Extras, Loc, R, SaveModel, type CardRef } from "./game.ts";
 import { N, S, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import { token } from "./style.ts";
 import {
   app, advanceTutorial, backAuto, board, doCommand, doHint, fresh, goTitle, inRound, invite, keysFor, later, leaveRound, lessonText,
-  nextAfterResults, pauseGame, play, quitToModes, restart, resultsLbLine, resumeGame, resumeLast, retry, showBreakdown, showHelp,
-  showLeaderboards, showModes, showSettings, signIn, sound, startChallenge, startDaily, startJourneyStage, startLearn, startPractice,
-  startScoreChase, tapTarget, view,
+  nextAfterResults, pauseGame, play, quitToModes, restart, resultsLbLine, resumeGame, resumeLast, retry, rewindToWinnable, showBreakdown, showDaily,
+  showHelp, showLeaderboards, showModes, showSettings, showStats, signIn, sound, startChallenge, startDaily, startFinish, startJourneyStage,
+  startLearn, startPractice, startScoreChase, tapTarget, todayId, view, watchSolution,
 } from "./main.ts";
 
 // ------------------------------------------------------------------ layout
@@ -174,6 +174,7 @@ function topBar(L: Layout): number {
     if (ui.style(__l10nStyle("btn"), __l10nStyle({ width: infoW, minHeight: 36, height: 36, padding: 0 })).id("btn-breakdown").button(T("Show score breakdown"), { content: () => ui.style(__l10nStyle("btn-label")).label("ⓘ") }) && fresh()) later(showBreakdown);
   }, infoW));
   items.push(kv("moves-wrap", T("Moves"), `${st.moves}${st.options.moveLimit ? ` / ${st.options.moveLimit}` : ""}`));
+  if (g.streak >= 2) items.push(kv("streak-wrap", T("Streak"), `×${g.streak}`));
   if (!L.compact) items.push(kv("seed-wrap", T("seed"), String(st.seed), true));
   const mode = Loc.modeLabel(g.cfg);
   items.push({ id: "mode-label", w: textWidth(mode, "hud-dim"), build: () => { ui.style(__l10nStyle("hud-dim")).id("mode-label").label(mode); } });
@@ -228,14 +229,17 @@ function tray(L: Layout): number {
   const pad = L.compact ? 5.6 : 8, gap = L.compact ? 5.6 : 8;
   const lastH = lastSize.get("tray-in")?.height;
   const h = (lastH ? lastH / L.sc : 60) + 2 * pad;
-  const canRound = inRound();
+  const canRound = inRound() && !app.runner;
+  const finish = canRound && app.flow === "active" ? Extras.finishPlan(st) : null;
   const top = st.waste.length ? st.waste[st.waste.length - 1]! : null;
   const pileK = T("Waste"), pileV = top == null ? "—" : Loc.cardShort(top), pileN = st.waste.length ? `(${st.waste.length})` : "";
   const pileW = Math.max(64, textWidth(pileK, "pile-k"), textWidth(pileV, "pile-v"), textWidth(pileN, "pile-n"));
   type Part = { w: number; build: () => void };
-  const btn = (b: Btn): Part => ({ w: btnWidth({ ...b, style: cls }), build: () => button({ ...b, style: cls }) });
+  const btn = (b: Btn, style = cls): Part => ({ w: btnWidth({ ...b, style }), build: () => button({ ...b, style }) });
+  const canDraw = !!st.stock.length, canRecycle = st.stock.length === 0 && st.waste.length > 0 && st.recyclesLeft > 0;
+  const litDraw = app.stuck && canDraw ? "btn-primary" : cls, litRecycle = app.stuck && canRecycle ? "btn-primary" : cls;
   const parts: Part[] = [
-    btn({ id: "btn-draw", text: T("Draw"), sub: `(${st.stock.length})`, name: T("Draw"), act: () => doCommand({ type: "draw" }), disabled: !st.stock.length || !canRound }),
+    btn({ id: "btn-draw", text: T("Draw"), sub: `(${st.stock.length})`, name: T("Draw"), act: () => doCommand({ type: "draw" }), disabled: !st.stock.length || !canRound }, litDraw),
     {
       w: pileW, build: () => ui.column("pile", () => {
         ui.style(__l10nStyle("pile-k")).label(pileK);
@@ -244,11 +248,13 @@ function tray(L: Layout): number {
       }, { width: pileW, spacing: 0, align: "center" }),
     },
     btn({ id: "btn-recycle", text: T("Recycle"), sub: `(${st.recyclesLeft})`, name: T("Recycle"), act: () => doCommand({ type: "recycle" }),
-      disabled: !(st.stock.length === 0 && st.waste.length && st.recyclesLeft > 0) || !canRound }),
+      disabled: !(st.stock.length === 0 && st.waste.length && st.recyclesLeft > 0) || !canRound }, litRecycle),
     btn({ id: "btn-undo", text: T("Undo"), act: () => doCommand({ type: "undo" }), disabled: !st.history.length || !canRound }),
+    btn({ id: "btn-redo", text: T("Redo"), act: () => doCommand({ type: "redo" }), disabled: !st.redo?.length || !canRound }),
     btn({ id: "btn-hint", text: T("Hint"), act: doHint, disabled: !canRound }),
     btn({ id: "btn-pause", text: T("Pause"), act: () => pauseGame(), disabled: !canRound }),
   ];
+  if (finish) parts.splice(parts.length - 1, 0, btn({ id: "btn-finish", text: T("Auto finish"), style: "btn-primary", act: startFinish }, "btn-primary"));
   if (platform.options.leftHanded) parts.reverse();
   const inner = L.lw - 2 * pad;
   const rows: Part[][] = [[]];
@@ -402,7 +408,7 @@ function overlay(L: Layout): void {
     // Escape / Back: the pause screen resumes, menus go back as their Back buttons do
     if (o === "pause") later(resumeGame);
     else if (o === "modes" || o === "board") later(goTitle);
-    else if (o === "journey" || o === "practice" || o === "challenge") later(showModes);
+    else if (o === "journey" || o === "practice" || o === "challenge" || o === "daily" || o === "stats") later(showModes);
     else if (o === "help" || o === "settings") later(backAuto);
   }
 }
@@ -418,6 +424,8 @@ function panelLabel(o: Overlay): string {
     case "help": return T("How to play");
     case "settings": return T("Settings");
     case "board": return T("Leaderboards");
+    case "daily": return T("Daily");
+    case "stats": return T("Statistics");
     default: return "";
   }
 }
@@ -433,6 +441,8 @@ function buildPanel(o: Overlay, w: number, L: Layout): void {
     case "help": helpPanel(w); break;
     case "settings": settingsPanel(w); break;
     case "board": boardPanel(w); break;
+    case "daily": dailyPanel(w); break;
+    case "stats": statsPanel(w); break;
   }
   void L;
 }
@@ -448,6 +458,7 @@ function titlePanel(w: number): void {
   para(statusLine(), w, "muted", "title-status");
   const list: Btn[] = [
     { id: "btn-play", text: T("Play"), style: "btn-primary", act: play },
+    ...([{ id: "btn-play-daily", text: T("Play today's Daily"), sub: `${Extras.taskCount(platform.progress().days[todayId()])} / ${Extras.TASK_COUNT}`, act: () => startDaily() }]),
     { id: "btn-title-help", text: T("How to play"), act: () => showHelp("title") },
     { id: "btn-title-settings", text: T("Settings"), act: () => showSettings("title") },
     { id: "btn-title-board", text: T("Leaderboard"), act: () => void showLeaderboards() },
@@ -462,10 +473,11 @@ function modesPanel(w: number): void {
   menu("modes-menu", [
     { id: "mode-learn", text: T("Learn"), sub: T("— interactive lessons"), act: startLearn },
     { id: "mode-journey", text: T("Journey"), sub: T("— 40 stages"), act: () => { app.flow = "modes"; openPanel("journey"); } },
-    { id: "mode-daily", text: T("Daily"), sub: T("— one shared seed per UTC day, ranked"), act: startDaily },
+    { id: "mode-daily", text: T("Daily"), sub: T("— one shared seed per UTC day, ranked"), act: showDaily },
     { id: "mode-practice", text: T("Practice"), sub: T("— pick a difficulty, unranked"), act: () => openPanel("practice") },
     { id: "mode-challenge", text: T("Challenge"), sub: T("— constrained goals"), act: () => openPanel("challenge") },
     { id: "mode-score", text: T("Score chase"), sub: T("— leaderboards"), act: startScoreChase },
+    { id: "mode-stats", text: T("Statistics"), sub: T("— win rate and times"), act: showStats },
   ], w);
   back(w, goTitle);
 }
@@ -500,6 +512,8 @@ function journeyPanel(w: number): void {
 }
 function practicePanel(w: number): void {
   para(T("Practice"), w, "h2", "practice-h");
+  toggleRow("practice-winnable", T("Winnable only"), platform.options.practiceWinnableOnly, w, (on) => platform.setOption("practiceWinnableOnly", on));
+  if (platform.options.practiceWinnableOnly) para(T("A solution is guaranteed."), w, "muted", "practice-winnable-help");
   menu("diff-list", C.DIFFICULTIES.map((d) => ({ id: `diff-${d.id}`, text: T(d.label), sub: `— ${T(d.description)}`, act: () => startPractice(d) })), w);
   const lw = Math.min(176, w * 0.45);
   ui.row("seed-row", () => {
@@ -513,10 +527,71 @@ function challengePanel(w: number): void {
   menu("challenge-list", C.CHALLENGES.map((ch) => ({ id: `ch-${ch.id}`, text: T(ch.name), sub: `— ${T(ch.description)}`, act: () => startChallenge(ch) })), w);
   back(w, showModes);
 }
+const TASK_NAMES = [
+  N("Clear with at most one recycle"), N("Clear in 60 moves or fewer"), N("Clear without recycling"),
+  N("Clear in under 3 minutes"), N("Clear without undo or redo"),
+];
+/** The day's five tasks, ticked as met. */
+function taskList(id: string, met: ArrayLike<boolean | number> | null, w: number): void {
+  ui.column(id, () => {
+    TASK_NAMES.forEach((name, i) => para(`${met && met[i] ? "✓" : "○"} ${T(name)}`, w, met && met[i] ? "good-b" : "text", `${id}-${i}`));
+  }, { spacing: 4, width: w });
+}
+function dailyPanel(w: number): void {
+  const save = platform.progress();
+  const today = todayId();
+  const thisMonth = Extras.monthOf(today);
+  const month = app.month || thisMonth;
+  const { first, days } = Extras.monthDays(month);
+  const crowns = Extras.crownsIn(save.days, month);
+  para(T("Daily"), w, "h2", "daily-h");
+  menu("daily-menu", [{ id: "daily-today", text: T("Play today"), style: "btn-primary", act: () => startDaily(today) }], w);
+  ui.row("daily-nav", () => {
+    button({ id: "btn-month-prev", text: "◀", name: T("Previous month"), width: 56, disabled: month <= Extras.shiftMonth(thisMonth, -12), act: () => { app.month = Extras.shiftMonth(month, -1); } });
+    ui.spacer();
+    ui.style(__l10nStyle("h3")).id("daily-month").label(month);
+    ui.spacer();
+    button({ id: "btn-month-next", text: "▶", name: T("Next month"), width: 56, disabled: month >= thisMonth, act: () => { app.month = Extras.shiftMonth(month, 1); } });
+  }, { width: w, align: "center" });
+  const gap = 5, cw = Math.max(30, (w - 6 * gap) / 7);
+  const cells: (string | null)[] = [...new Array(first).fill(null), ...days];
+  ui.column("daily-grid", () => {
+    for (let r = 0; r * 7 < cells.length; r++) {
+      ui.row(`daily-grid-r${r}`, () => {
+        for (let c = 0; c < 7; c++) {
+          const id = cells[r * 7 + c];
+          if (id === undefined || id === null) { ui.id(`daily-blank-${r}-${c}`).widget("", { role: "none", size: { width: cw, height: 44 } }); continue; }
+          const crown = !!save.days[id]?.crown;
+          const n = Number(id.slice(8));
+          button({
+            id: `day-${id}`, text: `${crown ? "★" : ""}${n}`, name: crown ? T("{date} — crown earned", { date: id }) : id, width: cw, disabled: id > today,
+            style: crown ? "btn-stage-done" : "btn-stage", act: () => startDaily(id),
+          });
+        }
+      }, { spacing: gap });
+    }
+  }, { spacing: gap, width: w });
+  para(T("Crowns this month: {n} / {goal}", { n: crowns, goal: Extras.TROPHY_CROWNS }), w, "text", "daily-crowns");
+  if (crowns >= Extras.TROPHY_CROWNS) para(T("Month trophy earned!"), w, "good-b", "daily-trophy");
+  para(T("Past days replay the pyramid unranked."), w, "muted", "daily-note");
+  para(T("Today's tasks"), w, "h3", "daily-tasks-h");
+  taskList("daily-tasks", save.days[today]?.tasks ?? null, w);
+  back(w, showModes);
+}
+function statsPanel(w: number): void {
+  const st = Extras.summarize(platform.progress());
+  para(T("Statistics"), w, "h2", "stats-h");
+  table("stats-table", [
+    [T("Games played"), String(st.games)], [T("Wins"), String(st.wins)], [T("Win rate"), `${st.rate}%`],
+    [T("Best score"), String(st.best)], [T("Average time"), st.avgSeconds ? Extras.clock(st.avgSeconds) : "—"],
+  ], w);
+  back(w, showModes);
+}
 function pausePanel(w: number): void {
   const st = app.game!.state;
   para(T("Paused"), w, "h2", "pause-h");
   para(`${T("Seed")} ${st.seed} · ${T("Moves")} ${st.moves}`, w, "muted", "pause-line");
+  if (app.game!.cfg.winnableOnly) para(T("Winnable deal"), w, "muted", "pause-winnable");
   menu("pause-menu", [
     { id: "btn-resume-pause", text: T("Resume"), style: "btn-primary", act: resumeGame },
     { id: "btn-pause-settings", text: T("Settings"), act: () => showSettings("pause") },
@@ -545,18 +620,30 @@ function resultsPanel(w: number): void {
   para(won ? T("Pyramid cleared!") : T("Round over"), w, won ? "h2-good" : "h2-bad", "result-headline");
   const reason = r.terminal.reason === "pyramid-cleared" ? T("Every card reached the summit.") : r.terminal.reason === "move-limit" ? T("Move limit reached.") : T("No legal moves remain.");
   para(`${reason} · ${Loc.modeLabel(r.cfg)}`, w, "muted", "result-reason");
+  para(`${T("Moves")} ${r.moves} · ${T("Time")} ${Extras.clock(r.seconds)}`, w, "text", "result-stats");
+  if (r.newBest) para(T("New personal best!"), w, "good-b", "result-best");
   para(T("Score breakdown"), w, "h3", "result-h3");
   const s = r.score;
   table("result-table", [
     [T("Pairs removed (×100)"), String(s.pairs)], [T("Pyramid clear bonus"), String(s.clearBonus)], [T("Unused stock bonus"), String(s.stockBonus)],
     [T("Unused recycle bonus"), String(s.recycleBonus)], [T("Invalid-action penalty"), String(s.invalidPenalty)], [T("Total"), String(s.total)],
   ], w);
+  if (r.crown) para(T("Daily crown earned!"), w, "good-b", "result-crown");
+  if (r.tasks) {
+    para(T("Tasks done: {n} / {total}", { n: r.tasks.filter(Boolean).length, total: Extras.TASK_COUNT }), w, "text", "result-tasks");
+    taskList("result-task-list", r.tasks, w);
+  }
   if (r.achievements.length) para(`${T("Achievements unlocked:")} ${r.achievements.map((a) => T(a.name)).join(", ")}`, w, "good-b", "result-achievements");
   para(r.note(), w, "muted", "result-submit");
   const lb = resultsLbLine();
   if (lb) para(lb, w, "text", "result-lb");
+  const dead: Btn[] = !won && r.cfg.mode !== "replay" ? [
+    { id: "btn-rewind", text: T("Rewind to last winnable position"), act: rewindToWinnable },
+    { id: "btn-solution", text: T("Watch a solved line"), act: watchSolution },
+  ] : [];
   menu("results-menu", [
     { id: "btn-next", text: T("Next"), style: "btn-primary", act: nextAfterResults },
+    ...dead,
     { id: "btn-retry", text: T("Retry"), act: retry },
     { id: "btn-results-modes", text: T("Mode select"), act: quitToModes },
   ], w);
@@ -571,6 +658,7 @@ function helpPanel(w: number): void {
     [T("Keyboard"), T("{prev} {next} move between legal cards · {confirm} select · {cancel} cancel/pause · {undo} undo · {hint} hint · {draw} draw · {recycle} recycle · {camera} reset camera.", {
       prev: k("prev"), next: k("next"), confirm: k("confirm"), cancel: k("cancel"), undo: k("undo"), hint: k("hint"), draw: k("draw"), recycle: k("recycle"), camera: k("camera"),
     })],
+    [T("Redo and auto finish"), T("Redo ({key}) replays a move you undid. When no pair is in view, Draw or Recycle lights up. When every card left is uncovered and pairs up, Auto finish plays the clear.", { key: k("redo") })],
     [T("Scoring"), T("+100 per pair · +1000 clearing the pyramid · +10 per unused stock card · +100 per unused recycle · −25 per invalid action.")],
   ];
   ui.column("help-list", () => {
@@ -648,7 +736,21 @@ function boardPanel(w: number): void {
     table("board-global", rows.length ? rows : [[T("No personal bests yet.")]], w);
   }
   para(T("Daily"), w, "h3", "board-daily-h");
-  table("board-daily", [["—"]], w);
+  if ("entries" in v && v.daily?.length) table("board-daily", v.daily.map((e, i) => [`${i + 1}`, `${e.name}${e.me ? ` ${T("(you)")}` : ""}`, String(e.score)]), w);
+  else {
+    const mine = "entries" in v ? null : platform.progress().days[todayId()];
+    table("board-daily", mine?.crown ? [["1", platform.displayName() || T("You"), String(mine.score)]] : [[T("No entries yet.")]], w);
+  }
+  if ("entries" in v && (v.moves?.length || v.time?.length)) {
+    if (v.moves?.length) {
+      para(T("Fewest moves"), w, "h3", "board-moves-h");
+      table("board-moves", v.moves.map((e, i) => [`${i + 1}`, `${e.name}${e.me ? ` ${T("(you)")}` : ""}`, String(e.score)]), w);
+    }
+    if (v.time?.length) {
+      para(T("Fastest clear"), w, "h3", "board-time-h");
+      table("board-time", v.time.map((e, i) => [`${i + 1}`, `${e.name}${e.me ? ` ${T("(you)")}` : ""}`, Extras.clock(e.score / 1000)]), w);
+    }
+  }
   back(w, goTitle);
 }
 

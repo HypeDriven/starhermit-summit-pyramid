@@ -1,0 +1,72 @@
+# Redo, Statistics, the Daily calendar with its tasks, and the lost round's
+# rewind / solved-line buttons (Forty Moves is lost by drawing; no clear exists
+# on that deal, so both answer that no winning line exists).
+# viewport 1280x800@1
+until 600 Summit Pyramid
+frames 30
+click =Play
+until 600 Pair to 14
+frames 10
+click =Quit tutorial
+until 300 Choose a mode
+frames 10
+click Statistics — win rate
+until 300 Games played
+expect Win rate
+expect Average time
+save sp-stats
+click =Back
+until 300 Choose a mode
+frames 10
+click Daily — one shared seed
+until 300 Today's tasks
+expect Crowns this month
+expect Clear without undo or redo
+save sp-daily-calendar
+click =Back
+until 300 Choose a mode
+frames 10
+click Practice — pick a difficulty
+until 300 Seed (optional)
+frames 10
+click random
+type 4242
+frames 5
+click Ridge
+until 300 Practice — Ridge
+frames 60
+click =Draw
+frames 10
+expect (23)
+click =Undo
+frames 10
+expect (24)
+click =Redo
+frames 10
+expect (23)
+key Escape 1
+until 300 Paused
+frames 10
+click =Leave round
+until 300 Choose a mode
+frames 10
+click Challenge — constrained goals
+until 300 Forty Moves
+frames 10
+click Forty Moves
+until 300 Challenge — Forty Moves
+frames 60
+repeat 1500 until Round over
+click =Draw
+frames 3
+click =Recycle
+frames 3
+end
+until 300 Rewind to last winnable position
+expect Watch a solved line
+save sp-lost
+click =Rewind to last winnable position
+until 1200 No winning line exists from here.
+frames 10
+click =Watch a solved line
+until 1200 No winning line exists from here.

@@ -43,7 +43,7 @@ test('two saves merge: bests and counters keep the larger, achievements the earl
   assert.equal(m.achievements['first-clear'], 1600000000000);
   assert.equal(m.achievements['streak-3'], 5);
   assert.equal(m.best['journey:stage-01'].score, 1300);
-  assert.deepEqual(m.stats, { wins: 9, losses: 2, streak: 0, totalPairs: 40 }, 'the streak follows the doc with more games');
+  assert.deepEqual(m.stats, { wins: 9, losses: 2, streak: 0, totalPairs: 40, seconds: 0 }, 'the streak follows the doc with more games');
   assert.equal(m.snapshot.cfg.seed, 4242);
   assert.equal(m.settings.tutorialDone, true);
   assert.ok(S.sameSave(S.mergeSaves(m, m), m));
@@ -63,6 +63,22 @@ test('the old settings KV carries the game\'s options and tutorialDone', () => {
   const old = S.readLegacySettings(kv);
   assert.deepEqual(old.options, { captions: true, cvd: 'deuter', leftHanded: true, domBoard: false });
   assert.equal(old.tutorialDone, true);
-  assert.deepEqual(S.pickOptions({ cvd: 'purple', captions: 'yes' }), {});
+  assert.deepEqual(S.pickOptions({ cvd: 'purple', captions: 'yes', practiceWinnableOnly: 'true' }), {});
+  assert.equal(S.DEFAULT_OPTIONS.practiceWinnableOnly, false);
+  assert.deepEqual(S.pickOptions({ practiceWinnableOnly: true }), { practiceWinnableOnly: true });
   for (const k of Object.keys(kv)) assert.ok(S.BROWSER_KEYS.includes(k), `${k} is removed after the import`);
+});
+
+test('the Daily calendar and the time total are kept and merged', () => {
+  const a = S.normalize({ stats: { wins: 1, losses: 1, seconds: 300 }, days: {
+    '2026-12-01': { crown: true, score: 1500, tasks: [1, 0, 0, 1, 0] }, 'bad': { crown: true }, '2026-12-02': { crown: false, score: 200, tasks: [] } } });
+  assert.deepEqual(Object.keys(a.days), ['2026-12-01', '2026-12-02'], 'a bad day id is dropped');
+  assert.deepEqual(a.days['2026-12-02'], { crown: false, score: 200, tasks: [0, 0, 0, 0, 0] });
+  const b = S.normalize({ stats: { seconds: 900 }, days: { '2026-12-01': { crown: true, score: 1800, tasks: [0, 1, 0, 0, 0] }, '2026-12-03': { crown: true, score: 900, tasks: [1, 1, 1, 1, 1] } } });
+  const m = S.mergeSaves(a, b);
+  assert.deepEqual(m.days['2026-12-01'], { crown: true, score: 1800, tasks: [1, 1, 0, 1, 0] }, 'the best score and every task met');
+  assert.equal(m.days['2026-12-03'].crown, true);
+  assert.equal(m.stats.seconds, 900);
+  assert.ok(S.sameSave(S.mergeSaves(m, a), m));
+  assert.deepEqual(S.normalize({ days: 5 }).days, {});
 });

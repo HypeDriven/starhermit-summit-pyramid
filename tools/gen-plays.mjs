@@ -33,6 +33,9 @@ export function solve(start, budget = 500000) {
     for (const a of [...acts.filter((x) => x.type === 'remove'), ...acts.filter((x) => x.type === 'draw'), ...acts.filter((x) => x.type === 'recycle')]) {
       const n = R.applyCommand(st, a);
       if (n.error || n.status === 'lost') continue;
+      // Forward search never undoes a move. Keep its branch history with the
+      // recursion, avoiding a deep copy of previous moves at each node.
+      n.history.length = 0;
       plan.push(a);
       if (dfs(n)) return true;
       plan.pop();

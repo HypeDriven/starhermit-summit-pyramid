@@ -39,6 +39,7 @@ export function modeLabel(cfg) {
   let m;
   if (cfg.mode === 'learn') return T('Learn');
   if (cfg.mode === 'score') return T('Score chase');
+  if (cfg.mode === 'replay') return T('Solution replay');
   if (cfg.mode === 'journey') {
     const s = cfg.stageId ? C.stageById(cfg.stageId) : null;
     return T('Journey — {name}', { name: s ? stageName(s) : label.replace(/^Journey — /, '') });

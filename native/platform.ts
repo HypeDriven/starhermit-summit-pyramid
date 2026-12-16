@@ -153,7 +153,7 @@ let invite: string | null = null;
 export function inviteLink(): string | null { return player() ? invite : null; }
 function refreshPlayer(): void {
   invite = null;
-  board = undefined;
+  boards = undefined;
   if (!player()) return;
   fetchInviteLink().then((u) => { invite = u; }, () => { invite = null; });
 }
@@ -167,26 +167,30 @@ export function nowMs(): number {
 }
 
 // --- the high-score board ---------------------------------------------------------------------
-let board: Leaderboard | null | undefined;
-async function highScoreBoard(): Promise<Leaderboard | null> {
-  if (board !== undefined) return board;
-  const list = await leaderboards.list();
-  board = list.find((b) => b.key === "high-score") ?? list[0] ?? null;
-  return board;
+let boards: Leaderboard[] | undefined;
+async function boardFor(key: string): Promise<Leaderboard | null> {
+  boards ??= await leaderboards.list();
+  return boards.find((b) => b.key === key) ?? (key === "high-score" ? boards.find((x) => x.key !== "daily") : undefined) ?? null;
 }
 export interface BoardRow { name: string; score: number; me: boolean }
-/** session.js boardEntries: the high-score board's top entries (signed in), null when the game has none; throws when unavailable. */
-export async function topEntries(n: number): Promise<BoardRow[] | null> {
+/** session.js boardEntries: a board's top entries (signed in; the high-score board, or the Daily's board of the day), null when the game has none; throws when unavailable. */
+export async function topEntries(n: number, key = "high-score"): Promise<BoardRow[] | null> {
   const me = player();
   if (!me) return null;
-  const b = await highScoreBoard();
+  const b = await boardFor(key);
   if (!b) return null;
   const r = await leaderboards.entries(b.id, { pageSize: n });
   return r.items.slice(0, n).map((e) => ({ name: (e.displayName || e.username || "").slice(0, 24), score: Number.isFinite(e.score) ? e.score : 0, me: e.userId === me.userId }));
 }
 export interface Posted { posted: boolean; rank: number | null }
 /** Signed in only: post a ranked round's total through score-script.js; { posted, rank }. Never rejects. */
-export async function postScore(total: number): Promise<Posted> {
+export async function postScore(total: number, daily = false, clear: { moves: number; ms: number } | null = null): Promise<Posted> {
   const r = await leaderboards.submitScore("high-score", Math.max(0, Math.round(total)));
+  // the Daily's own board resets each UTC day; a refusal there never changes the round's result
+  if (daily) await leaderboards.submitScore("daily", Math.max(0, Math.round(total))).catch(() => undefined);
+  if (daily && clear) {
+    await leaderboards.submitScore("daily-moves", Math.max(1, Math.round(clear.moves))).catch(() => undefined);
+    await leaderboards.submitScore("daily-time", Math.max(1000, Math.round(clear.ms))).catch(() => undefined);
+  }
   return { posted: r.accepted, rank: r.rank };
 }

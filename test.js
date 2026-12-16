@@ -254,6 +254,36 @@ section('undo stack');
   ok(R.applyCommand(s, { type: 'undo' }).error === 'nothing-to-undo', 'history exhausted');
 }
 
+/* ---------- redo ---------- */
+section('redo stack');
+{
+  let s = R.newGame(64);
+  ok(R.applyCommand(s, { type: 'redo' }).error === 'nothing-to-redo', 'redo with nothing undone');
+  s = R.applyCommand(s, { type: 'draw' });
+  const h1 = R.stateHash(s);
+  s = R.applyCommand(s, { type: 'draw' });
+  const h2 = R.stateHash(s);
+  s = R.applyCommand(s, { type: 'undo' });
+  s = R.applyCommand(s, { type: 'undo' });
+  s = R.applyCommand(s, { type: 'redo' });
+  ok(!s.error && R.stateHash(s) === h1, 'redo returns the draw just undone');
+  ok(s.history.length === 1 && s.redo.length === 1, 'redo keeps undo available and one redo left');
+  s = R.applyCommand(s, { type: 'redo' });
+  ok(R.stateHash(s) === h2 && s.redo.length === 0, 'second redo replays the next draw');
+  ok(R.applyCommand(s, { type: 'redo' }).error === 'nothing-to-redo', 'redo exhausted');
+  s = R.applyCommand(s, { type: 'undo' });
+  s = R.applyCommand(s, { type: 'undo' });
+  s = R.applyCommand(s, { type: 'recycle' });
+  ok(s.error === 'stock-not-empty' && s.state.redo.length === 2, 'invalid command leaves redo intact');
+  s = R.applyCommand(R.applyCommand(R.newGame(64), { type: 'draw' }), { type: 'undo' });
+  ok(s.redo.length === 1, 'undo stores a redo step');
+  s = R.applyCommand(s, { type: 'draw' });
+  ok(s.redo.length === 0, 'a new move clears redo');
+  ok(R.applyCommand(s, { type: 'redo' }).error === 'nothing-to-redo', 'no redo after a new move');
+  const legacy = R.deserialize(JSON.stringify(Object.assign(R.newGame(5), { redo: undefined })));
+  ok(Array.isArray(legacy.redo) && legacy.redo.length === 0, 'older saves load with an empty redo');
+}
+
 /* ---------- content validators ---------- */
 section('content');
 {

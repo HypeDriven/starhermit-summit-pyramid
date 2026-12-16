@@ -6,7 +6,8 @@
 // localStorage (summit-pyramid-save-v1, checksummed) and mirrored to the
 // cloud slot game:<slug> through the JS SDK's saveJSON:
 //   { version: 1, settings, journey: { unlocked, completed }, achievements,
-//     best, stats: { wins, losses, streak, totalPairs }, snapshot }
+//     best, stats: { wins, losses, streak, totalPairs, seconds }, days, snapshot }
+// `days` is the Daily's calendar: { 'YYYY-MM-DD': { crown, score, tasks: [0|1 ×5] } }.
 // `settings` keeps only tutorialDone now (volumes, graphics, reduced motion,
 // contrast and larger text are the runtime's Options; captions, the colour-
 // vision palette, the left-handed tray and the 2D board are engine settings).
@@ -26,7 +27,8 @@ export function defaultSave() {
     journey: { unlocked: 1, completed: {} },   // completed: {stageId: bestScore}
     achievements: {},                          // id -> timestamp
     best: {},                                  // modeKey -> {score, seed}
-    stats: { wins: 0, losses: 0, streak: 0, totalPairs: 0 },
+    stats: { wins: 0, losses: 0, streak: 0, totalPairs: 0, seconds: 0 },
+    days: {},                                  // dayId -> {crown, score, tasks}
     snapshot: null,                            // resumable last game
   };
 }
@@ -43,6 +45,13 @@ export function normalize(raw) {
   for (const [k, v] of Object.entries(obj(d.best))) if (v && Number.isFinite(v.score)) out.best[k] = { score: v.score, seed: num(v.seed) };
   const s = obj(d.stats);
   for (const k of Object.keys(out.stats)) out.stats[k] = Math.max(0, Math.floor(num(s[k])));
+  let kept = 0;
+  for (const [k, v] of Object.entries(obj(d.days))) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !v || typeof v !== 'object' || kept >= 800) continue;
+    const t = Array.isArray(v.tasks) ? v.tasks : [];
+    out.days[k] = { crown: v.crown === true, score: Math.max(0, Math.floor(num(v.score))), tasks: [0, 1, 2, 3, 4].map((i) => (t[i] ? 1 : 0)) };
+    kept++;
+  }
   const snap = d.snapshot;
   out.snapshot = snap && typeof snap === 'object' && snap.cfg && snap.state && Array.isArray(snap.state.pyramid) ? JSON.parse(JSON.stringify(snap)) : null;
   return out;
@@ -58,6 +67,11 @@ export function mergeSaves(a, b) {
   const best = { ...A.best };
   for (const [k, v] of Object.entries(B.best)) if (!best[k] || num(v.score) > num(best[k].score)) best[k] = v;
   const games = (s) => num(s.wins) + num(s.losses);
+  const days = { ...A.days };
+  for (const [k, v] of Object.entries(B.days)) {
+    const a = days[k];
+    days[k] = !a ? v : { crown: a.crown || v.crown, score: Math.max(a.score, v.score), tasks: a.tasks.map((t, i) => (t || v.tasks[i] ? 1 : 0)) };
+  }
   return normalize({
     version: SAVE_VERSION,
     settings: { tutorialDone: A.settings.tutorialDone || B.settings.tutorialDone },
@@ -69,7 +83,9 @@ export function mergeSaves(a, b) {
       losses: Math.max(A.stats.losses, B.stats.losses),
       streak: games(B.stats) > games(A.stats) ? B.stats.streak : A.stats.streak,
       totalPairs: Math.max(A.stats.totalPairs, B.stats.totalPairs),
+      seconds: Math.max(A.stats.seconds, B.stats.seconds),
     },
+    days,
     snapshot: A.snapshot || B.snapshot || null,
   });
 }
@@ -96,7 +112,7 @@ export function readForeign(text) {
  * The game's own options (engine `settings`, synced with the account) and the
  * browser build's settings KV keys (session.js PREF_KEYS) they came from.
  */
-export const DEFAULT_OPTIONS = { captions: false, cvd: 'default', leftHanded: false, domBoard: false };
+export const DEFAULT_OPTIONS = { captions: false, cvd: 'default', leftHanded: false, domBoard: false, practiceWinnableOnly: false };
 export const OPTION_KEYS = Object.keys(DEFAULT_OPTIONS);
 export const PALETTES = ['default', 'deuter', 'tritan'];
 export const BROWSER_KEYS = ['music', 'fx', 'amb', 'captions', 'gfx', 'reducedMotion', 'highContrast',
@@ -110,6 +126,7 @@ export function pickOptions(raw) {
   if (PALETTES.includes(r.cvd)) out.cvd = r.cvd;
   if (typeof r.leftHanded === 'boolean') out.leftHanded = r.leftHanded;
   if (typeof r.domBoard === 'boolean') out.domBoard = r.domBoard;
+  if (typeof r.practiceWinnableOnly === 'boolean') out.practiceWinnableOnly = r.practiceWinnableOnly;
   return out;
 }
 

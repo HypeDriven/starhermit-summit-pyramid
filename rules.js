@@ -112,7 +112,8 @@
       invalid: 0,
       tick: 0,
       status: 'active',
-      history: []
+      history: [],
+      redo: []
     };
     updateStatus(state);
     return state;
@@ -194,8 +195,12 @@
   function snapshot(state) {
     const s = cloneState(state);
     s.history = [];
+    s.redo = [];
     return s;
   }
+
+  /** A forward move discards any undone moves, so redo only replays an undo chain. */
+  function forward(s) { s.redo = []; return s; }
 
   function err(state, reason) {
     const s = cloneState(state);
@@ -223,7 +228,7 @@
     if (!state || typeof state !== 'object') return { error: 'bad-state' };
     if (!cmd || typeof cmd !== 'object' || typeof cmd.type !== 'string')
       return { error: 'malformed-command' };
-    if (state.status !== 'active' && cmd.type !== 'undo') return { error: 'game-over' };
+    if (state.status !== 'active' && cmd.type !== 'undo' && cmd.type !== 'redo') return { error: 'game-over' };
 
     switch (cmd.type) {
       case 'remove': {
@@ -252,6 +257,7 @@
         s.removedPairs += 1;
         s.moves += 1;
         s.tick += 1;
+        forward(s);
         updateStatus(s);
         return s;
       }
@@ -262,6 +268,7 @@
         s.waste.push(s.stock.pop());
         s.moves += 1;
         s.tick += 1;
+        forward(s);
         updateStatus(s);
         return s;
       }
@@ -276,6 +283,7 @@
         s.recyclesLeft -= 1;
         s.moves += 1;
         s.tick += 1;
+        forward(s);
         updateStatus(s);
         return s;
       }
@@ -283,8 +291,17 @@
         if (!Array.isArray(state.history) || !state.history.length) return { error: 'nothing-to-undo' };
         const prev = cloneState(state.history[state.history.length - 1]);
         prev.history = state.history.slice(0, -1);
+        prev.redo = (Array.isArray(state.redo) ? state.redo : []).concat([snapshot(state)]);
         prev.tick = state.tick + 1;
         return prev;
+      }
+      case 'redo': {
+        if (!Array.isArray(state.redo) || !state.redo.length) return { error: 'nothing-to-redo' };
+        const next = cloneState(state.redo[state.redo.length - 1]);
+        next.history = state.history.concat([snapshot(state)]);
+        next.redo = state.redo.slice(0, -1);
+        next.tick = state.tick + 1;
+        return next;
       }
       default:
         return err(state, 'unknown-type');
@@ -329,13 +346,14 @@
         !Array.isArray(s.stock) || !Array.isArray(s.waste))
       return { error: 'bad-state' };
     if (!Array.isArray(s.history)) s.history = [];
+    if (!Array.isArray(s.redo)) s.redo = [];
     return s;
   }
 
   function canonicalize(obj) {
     if (obj === null || typeof obj !== 'object') return JSON.stringify(obj);
     if (Array.isArray(obj)) return '[' + obj.map(canonicalize).join(',') + ']';
-    const keys = Object.keys(obj).filter(k => k !== 'history' && k !== 'tick').sort();
+    const keys = Object.keys(obj).filter(k => k !== 'history' && k !== 'redo' && k !== 'tick').sort();
     return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalize(obj[k])).join(',') + '}';
   }
 

@@ -6,7 +6,7 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {
     "test": "npm run test:unit && npm run test:native",
-    "test:unit": "node test.js && node --test tests/save.test.mjs tests/i18n.test.mjs tests/plays.test.mjs",
+    "test:unit": "node test.js && node --test tests/save.test.mjs tests/extras.test.mjs tests/i18n.test.mjs tests/plays.test.mjs",
     "test:native": "node tests/native.mjs",
     "test:browser": "node tools/browser-play.mjs .",
     "start": "node server.js",

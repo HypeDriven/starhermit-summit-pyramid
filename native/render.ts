@@ -52,6 +52,7 @@ const FIRE_POS = [4.5, 0, 5.5] as const;
 const SPARK_SLOTS = 72;
 const FIRE_LIGHT = 5.5;
 const STOCK_POS = [-4.25, 0.06, 5.6] as const, WASTE_POS = [-2.95, 0.06, 5.6] as const;
+const PORTRAIT_STOCK_POS = [-0.72, 0.06, 7.2] as const, PORTRAIT_WASTE_POS = [0.72, 0.06, 7.2] as const;
 
 function mulberry(seed: number): () => number {
   let a = seed >>> 0;
@@ -735,6 +736,7 @@ let cardMeshes: (Mesh | null)[] = new Array(28).fill(null);
 let stockMesh: Mesh | null = null;
 let wasteMesh: Mesh | null = null;
 let wasteTop: number | null | undefined = undefined;
+let portraitPiles = false;
 let marker: Mesh | null = null;
 let lastState: State | null = null;
 let lastSelection: CardRef[] = [];
@@ -767,7 +769,8 @@ export function buildBoard(state: State, th: Theme): void {
     cardMeshes[i] = mesh;
   }
   stockMesh = makeCardMesh(null);
-  stockMesh.position.set(...STOCK_POS);
+  const stock = portraitPiles ? PORTRAIT_STOCK_POS : STOCK_POS;
+  stockMesh.position.set(stock[0], stock[1], stock[2]);
   stockMesh.rotation.x = Math.PI; // face down, back motif up
   stockMesh.userData.zone = "stock";
   gameplay.add(stockMesh);
@@ -822,7 +825,8 @@ export function sync(state: State, selection: CardRef[]): void {
     wasteMesh = null;
     if (top != null) {
       wasteMesh = makeCardMesh(top);
-      wasteMesh.position.set(...WASTE_POS);
+      const waste = portraitPiles ? PORTRAIT_WASTE_POS : WASTE_POS;
+      wasteMesh.position.set(waste[0], waste[1], waste[2]);
       wasteMesh.userData.zone = "waste";
       gameplay.add(wasteMesh);
     }
@@ -948,6 +952,15 @@ export function resetCamera(): void {
 function fit(safe: Rect, pad: number): void {
   const sw = Math.max(1, safe.width - pad * 2), sh = Math.max(1, safe.height - pad * 2);
   camera.aspect = sw / sh;
+  const narrow = sw < sh;
+  if (!menu && narrow !== portraitPiles) {
+    // Keep each pile's tap area clear of the bottom row when the camera pulls back.
+    portraitPiles = narrow;
+    const stock = narrow ? PORTRAIT_STOCK_POS : STOCK_POS;
+    const waste = narrow ? PORTRAIT_WASTE_POS : WASTE_POS;
+    if (stockMesh) { stockMesh.position.x = stock[0]; stockMesh.position.z = stock[2]; }
+    if (wasteMesh) { wasteMesh.position.x = waste[0]; wasteMesh.position.z = waste[2]; }
+  }
   camera.setViewOffset(sw, sh, -(safe.x + pad), -(safe.y + pad), win.w, win.h);
   camScale = Math.max(1, 0.92 / camera.aspect);
   resetCamera();

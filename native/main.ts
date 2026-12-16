@@ -16,11 +16,11 @@ import { withLanguageRender as __l10nRender } from "./l10n/menu.ts";
 //
 // Time is the runtime's fixed steps: toasts, captions and the pad's notes
 // run on a clock advanced 1/60 s per fixed step.
-import { afterRender, clipboard, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
+import { afterRender, clipboard, files, frame, levelSettings, onFixedUpdate, onPreferencesChange, onRender, onResume, onStart, onSuspend, onUpdate, preferences, setFixedRate } from "starhermit:engine";
 import { bindings, onAction, onPointerButton, onTouch, primaryPointer } from "starhermit:input";
 import * as ui from "starhermit:ui";
 import { onSessionEnded, requestSignIn } from "starhermit:platform";
-import { C, Loc, R, type Achievement, type CardRef, type Command, type Lesson, type RoundCfg, type Score, type State, type Terminal, type Theme } from "./game.ts";
+import { C, Extras, Loc, R, type Achievement, type CardRef, type Command, type Lesson, type RoundCfg, type Score, type State, type Terminal, type Theme } from "./game.ts";
 import * as audio from "./audio.ts";
 import { N, S, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
@@ -29,12 +29,27 @@ import * as render from "./render.ts";
 import { drawScreens } from "./screens.ts";
 import { applyTokens, initStyles } from "./style.ts";
 
-export type Overlay = "title" | "modes" | "journey" | "practice" | "challenge" | "pause" | "results" | "help" | "settings" | "board" | null;
+export type Overlay = "title" | "modes" | "journey" | "practice" | "challenge" | "pause" | "results" | "help" | "settings" | "board" | "daily" | "stats" | null;
 export interface Round {
   cfg: RoundCfg; state: State; selection: CardRef[]; commands: Command[]; used: Set<string>; tutorialStep: number | null; lesson: Lesson | null;
+  /** Seconds of play (the clock stops while paused). */
+  elapsed: number;
+  /** A solved-line replay or a rewound round: nothing is recorded. */
+  noRecord: boolean;
+  /** The clock time of the last action (the stuck hint waits for a pause), and the state tick a hint was last given for. */
+  lastAct: number; hinted: number;
+  /** Pairs removed in a row without a draw, recycle or undo. */
+  streak: number;
 }
-export interface Results { terminal: Terminal; score: Score; cfg: RoundCfg; achievements: Achievement[]; note: () => string; lb: platform.Posted | "posting" | null }
-export type BoardView = { entries: platform.BoardRow[] } | { local: "none" | "unavailable" | "local" } | null;
+export interface Results {
+  terminal: Terminal; score: Score; cfg: RoundCfg; achievements: Achievement[]; note: () => string; lb: platform.Posted | "posting" | null;
+  /** A cleared Daily: the crown earned and the day's five tasks this round met. */
+  crown: boolean; tasks: boolean[] | null; noRecord: boolean;
+  moves: number; seconds: number; newBest: boolean;
+}
+export type BoardView = { entries: platform.BoardRow[]; daily: platform.BoardRow[] | null; moves: platform.BoardRow[] | null; time: platform.BoardRow[] | null } | { local: "none" | "unavailable" | "local" } | null;
+/** Moves played on a timer: Auto finish's pairs or a solved line's replay. */
+interface Runner { cmds: Command[]; at: number; kind: "finish" | "replay" }
 
 export const app = {
   overlay: "title" as Overlay,
@@ -51,6 +66,11 @@ export const app = {
   seedText: "",
   toasts: [] as { text: string; until: number }[],
   caption: null as { text: string; until: number } | null,
+  runner: null as Runner | null,
+  /** No pair is in view and the stock or waste can move: Draw / Recycle light up. */
+  stuck: false,
+  /** The calendar's month, "YYYY-MM". */
+  month: "",
 };
 let clockMs = 0;
 export const now = (): number => clockMs / 1000;
@@ -74,9 +94,10 @@ function flushAnnouncements(): void {
 }
 /** ui.js toast (one at a time, as #toast). */
 let shownToast: ui.Toast | null = null;
+function clearToast(): void { shownToast?.dismiss(); shownToast = null; }
 export function toast(text: string, ms = 2200): void {
   shownToast?.dismiss();
-  shownToast = ui.toast!(text, { duration: ms / 1000, position: app.overlay ? "top" : "bottom", offset: app.overlay ? 8 : 80, style: "toast", dismissible: false });
+  shownToast = ui.toast!(text, { duration: ms / 1000, position: app.overlay ? "top" : "bottom", offset: app.overlay ? 8 : frame().width / ui.preferences().scale <= 720 ? 180 : 100, style: "toast", dismissible: false });
 }
 const CAPTIONS: Partial<Record<audio.Sfx, string>> = {
   select: N("select"), removePair: N("pair removed"), invalid: N("invalid move"), draw: N("card drawn"),
@@ -109,7 +130,8 @@ function firstFocus(o: Overlay): string | null {
     case "challenge": return `ch-${C.CHALLENGES[0]!.id}`;
     case "pause": return "btn-resume-pause";
     case "results": return "btn-next";
-    case "help": case "settings": case "board": return "btn-back";
+    case "daily": return "daily-today";
+    case "help": case "settings": case "board": case "stats": return "btn-back";
     default: return null;
   }
 }
@@ -118,7 +140,14 @@ function firstFocus(o: Overlay): string | null {
 export function startRound(cfg: RoundCfg): void {
   app.flow = "preparing";
   const options = { recycles: 2, moveLimit: null, ...(cfg.options || {}) };
-  const game: Round = { cfg, state: R.newGame(cfg.seed, options), selection: [], commands: [], used: new Set(), tutorialStep: cfg.tutorial ? 0 : null, lesson: null };
+  const game: Round = {
+    cfg, state: R.newGame(cfg.seed, options), selection: [], commands: [], used: new Set(), tutorialStep: cfg.tutorial ? 0 : null, lesson: null,
+    elapsed: 0, noRecord: !!cfg.replay, lastAct: now(), hinted: -1, streak: 0,
+  };
+  app.runner = null;
+  app.stuck = false;
+  shownToast?.dismiss();
+  shownToast = null;
   app.game = game;
   const theme = themeFor(cfg.themeId || C.THEMES[cfg.seed % C.THEMES.length]?.id || "dusk");
   app.kbFocus = null;
@@ -162,33 +191,49 @@ export function lessonText(): { title: string; text: string; hint: string } | nu
 function endRound(terminal: Terminal): void {
   const g = app.game!;
   app.flow = "resolving";
+  app.runner = null;
   const score = R.scoreComponents(g.state);
   const won = terminal.won;
   const save = platform.progress();
-  save.stats.totalPairs += g.state.removedPairs;
   const unlocked: Achievement[] = [];
-  if (won) {
-    save.stats.wins++; save.stats.streak++;
-    grant("first-clear", unlocked);
-    if (g.used.has("draw") && g.used.has("recycle") && g.used.has("undo")) grant("mechanic-master", unlocked);
-    if (save.stats.streak >= 3) grant("streak-3", unlocked);
-    if (g.cfg.stageId) {
-      const stage = C.stageById(g.cfg.stageId)!;
-      const prev = save.journey.completed[stage.id];
-      if (prev == null || score.total > prev) save.journey.completed[stage.id] = score.total;
-      save.journey.unlocked = Math.max(save.journey.unlocked, Math.min(C.STAGE_COUNT, stage.index + 2));
-      if (stage.index >= 19) grant("stage-20", unlocked);
+  const record = !g.noRecord;
+  let crown = false;
+  let tasks: boolean[] | null = null;
+  let newBest = false;
+  if (record) {
+    save.stats.totalPairs += g.state.removedPairs;
+    save.stats.seconds += Math.round(g.elapsed);
+    if (won) {
+      save.stats.wins++; save.stats.streak++;
+      grant("first-clear", unlocked);
+      if (g.used.has("draw") && g.used.has("recycle") && g.used.has("undo")) grant("mechanic-master", unlocked);
+      if (save.stats.streak >= 3) grant("streak-3", unlocked);
+      if (g.cfg.stageId) {
+        const stage = C.stageById(g.cfg.stageId)!;
+        const prev = save.journey.completed[stage.id];
+        if (prev == null || score.total > prev) save.journey.completed[stage.id] = score.total;
+        save.journey.unlocked = Math.max(save.journey.unlocked, Math.min(C.STAGE_COUNT, stage.index + 2));
+        if (stage.index >= 19) grant("stage-20", unlocked);
+      }
+      if (g.cfg.mode === "daily" && g.cfg.dayId) {
+        crown = true;
+        tasks = Extras.dailyTasks(g.state, g.commands, g.elapsed);
+        save.days[g.cfg.dayId] = Extras.recordDay(save.days[g.cfg.dayId], score.total, tasks);
+      }
+    } else { save.stats.losses++; save.stats.streak = 0; }
+    if (save.stats.totalPairs >= 500) grant("pairs-500", unlocked);
+    const bestKey = `${g.cfg.mode}:${g.cfg.stageId || g.cfg.label}`;
+    if (won && g.cfg.mode !== "daily-past" && (!save.best[bestKey] || score.total > save.best[bestKey]!.score)) {
+      newBest = !!save.best[bestKey];
+      save.best[bestKey] = { score: score.total, seed: g.state.seed };
     }
-  } else { save.stats.losses++; save.stats.streak = 0; }
-  if (save.stats.totalPairs >= 500) grant("pairs-500", unlocked);
-  const bestKey = `${g.cfg.mode}:${g.cfg.stageId || g.cfg.label}`;
-  if (won && (!save.best[bestKey] || score.total > save.best[bestKey]!.score)) save.best[bestKey] = { score: score.total, seed: g.state.seed };
+  }
   save.snapshot = null;
   platform.persist();
-  const ranked = g.cfg.ranked;
+  const ranked = g.cfg.ranked && record;
   const note = ranked && platform.signedIn() ? () => T("Ranked round recorded in your cloud save and posted to the StarHermit leaderboard.")
     : ranked ? () => T("Ranked game recorded locally (no server connection).") : () => T("Unranked local game.");
-  const r: Results = { terminal, score, cfg: g.cfg, achievements: unlocked, note, lb: null };
+  const r: Results = { terminal, score, cfg: g.cfg, achievements: unlocked, note, lb: null, crown, tasks, noRecord: !record, moves: g.state.moves, seconds: g.elapsed, newBest };
   app.results = r;
   app.flow = "results";
   open("results");
@@ -197,7 +242,7 @@ function endRound(terminal: Terminal): void {
   // signed in only: post a ranked round to the high-score board and show the rank
   if (ranked && platform.signedIn()) {
     r.lb = "posting";
-    void platform.postScore(Math.max(0, score.total)).then((res) => { r.lb = res; });
+    void platform.postScore(Math.max(0, score.total), g.cfg.mode === "daily", won ? { moves: g.state.moves, ms: g.elapsed * 1000 } : null).then((res) => { r.lb = res; });
   }
 }
 export function resultsLbLine(): string | null {
@@ -217,20 +262,22 @@ function grant(id: string, unlocked: Achievement[]): void {
 function persistSnapshot(): void {
   const g = app.game;
   const save = platform.progress();
-  if (!g || g.cfg.tutorial) save.snapshot = null;
-  else save.snapshot = JSON.parse(JSON.stringify({ cfg: g.cfg, state: g.state, commands: g.commands, used: [...g.used] }));
+  if (!g || g.cfg.tutorial || g.noRecord) save.snapshot = null;
+  else save.snapshot = JSON.parse(JSON.stringify({ cfg: g.cfg, state: g.state, commands: g.commands, used: [...g.used], elapsed: Math.round(g.elapsed) }));
   platform.persist();
 }
 
 // ------------------------------------------------------------------ commands
-export function doCommand(cmd: Command): void {
+export function doCommand(cmd: Command, fromRunner = false): void {
   const g = app.game;
-  if (!g || !inRound()) return;
+  if (!g || !inRound() || (app.runner && !fromRunner)) return;
+  g.lastAct = now();
   cmd = { ...cmd, id: `c${g.state.seed}-${++actionSeq}` };
   const before = g.state;
   const res = R.applyCommand(before, cmd);
   if ("error" in res) {
     g.state = res.state || before;
+    g.streak = 0;
     sound("invalid");
     const msg = explainError(res.error);
     announce(msg, true);
@@ -239,15 +286,20 @@ export function doCommand(cmd: Command): void {
     return;
   }
   g.state = res;
+  clearToast();
   g.commands.push(cmd);
   g.used.add(cmd.type);
   if (cmd.type === "remove") {
+    g.streak++;
+    clearToast();
     sound("removePair");
     render.animateRemoval(cmd.cards!, () => undefined);
     announce(`${T("Removed {cards}.", { cards: describeCards(before, cmd.cards!, Loc.cardSpoken) })} ${R.isTerminal(g.state).over ? "" : hintText(Loc.cardSpoken)}`);
   } else if (cmd.type === "draw") { sound("draw"); announce(T("Drew {card}.", { card: Loc.cardSpoken(g.state.waste[g.state.waste.length - 1]!) })); }
   else if (cmd.type === "recycle") { sound("recycle"); announce(T("Waste recycled. {n} left.", { n: g.state.recyclesLeft })); }
   else if (cmd.type === "undo") { sound("undo"); announce(T("Undone.")); }
+  else if (cmd.type === "redo") { sound("undo"); announce(T("Redone.")); }
+  if (cmd.type !== "remove") g.streak = 0;
   g.selection = [];
   app.kbFocus = null;
   const t = R.isTerminal(g.state);
@@ -285,6 +337,7 @@ const ERRORS: Record<string, string> = {
   "stock-not-empty": N("You can only recycle when the stock is empty."),
   "recycle-unavailable": N("No recycles left."),
   "nothing-to-undo": N("Nothing to undo."),
+  "nothing-to-redo": N("Nothing to redo."),
   "same-card": N("Pick two different cards."),
   "waste-empty": N("The waste pile is empty."),
   "game-over": N("This round is over."),
@@ -304,7 +357,8 @@ export function hintText(name: (c: number | null) => string = Loc.cardShort): st
 }
 export function doHint(): void {
   const g = app.game;
-  if (!g || app.flow !== "active") return;
+  if (!g || app.flow !== "active" || app.runner) return;
+  g.lastAct = now();
   toast(hintText(), 3500);
   announce(hintText(Loc.cardSpoken));
   sound("select");
@@ -323,7 +377,8 @@ export function showBreakdown(): void {
 /** main.js tapTarget: the stock draws; a card toggles its selection; a second card removes the pair. */
 export function tapTarget(ref: CardRef): void {
   const g = app.game;
-  if (!g || !inRound()) return;
+  if (!g || !inRound() || app.runner) return;
+  g.lastAct = now();
   if (ref.zone === "stock") { doCommand({ type: "draw" }); return; }
   const already = g.selection.findIndex((s) => s.zone === ref.zone && s.index === ref.index);
   if (already >= 0) { g.selection.splice(already, 1); sound("deselect"); syncAll(); return; }
@@ -332,6 +387,8 @@ export function tapTarget(ref: CardRef): void {
   if (g.selection.length === 2) doCommand({ type: "remove", cards: g.selection.slice(0, 2) });
   else {
     announce(T("Selected {card}. Pick a second card totaling 14.", { card: describeRef(ref) }));
+    const card = ref.zone === "waste" ? g.state.waste[g.state.waste.length - 1] : g.state.pyramid[ref.index!];
+    if (card != null) toast(T("Pair it with a {rank}.", { rank: R.RANKS[13 - R.cardValue(card)] ?? "" }), 1800);
     syncAll();
   }
 }
@@ -376,21 +433,117 @@ export function startJourneyStage(id: string): void {
     tutorial: s.tutorial && !platform.progress().settings.tutorialDone,
   });
 }
-export function startDaily(): void {
-  const d = new Date(platform.nowMs());
-  const seed = C.dailySeed(d);
-  startRound({ mode: "daily", label: `Daily — ${C.dailyId(d)}`, seed, options: { recycles: 2 }, themeId: C.THEMES[seed % C.THEMES.length]!.id, ranked: true });
+export const todayId = (): string => C.dailyId(platform.nowMs());
+/** Today's ranked Daily, or a past day's pyramid replayed unranked (the calendar). */
+export function startDaily(dayId: string = todayId()): void {
+  const today = dayId === todayId();
+  const seed = C.dailySeed(Date.parse(`${dayId}T00:00:00Z`));
+  startRound({ mode: today ? "daily" : "daily-past", label: `Daily — ${dayId}`, seed, options: { recycles: 2 }, themeId: C.THEMES[seed % C.THEMES.length]!.id, ranked: today, dayId });
+}
+export function showDaily(): void { app.month = Extras.monthOf(todayId()); app.flow = "modes"; open("daily"); }
+export function showStats(): void { app.flow = "modes"; open("stats"); }
+export function startFinish(): void {
+  const g = app.game;
+  if (!g || app.flow !== "active" || app.runner) return;
+  const plan = Extras.finishPlan(g.state);
+  if (!plan) return;
+  app.runner = { cmds: plan, at: now() + 0.2, kind: "finish" };
+  g.selection = [];
+  syncAll();
+  announce(T("Finishing the pyramid."));
+}
+/** The slice of a search done each frame (a frame must stay far under the engine's 3 s limit). */
+const SEARCH_SLICE = 300;
+type Job = { kind: "rewind"; search: InstanceType<typeof Extras.Rewind> } | { kind: "solution"; search: InstanceType<typeof Extras.Search> };
+let job: Job | null = null;
+/** Results of a lost round: undo back to the last position that still had a clear, and play on (unrecorded). */
+export function rewindToWinnable(): void {
+  const g = app.game;
+  if (!g || app.flow !== "results" || job) return;
+  job = { kind: "rewind", search: new Extras.Rewind(g.state, 40000) };
+  toast("…", 1500);
+}
+/** Results of a lost round: a solved line of the deal, played back from the first card. */
+export function watchSolution(): void {
+  const g = app.game;
+  if (!g || app.flow !== "results" || job) return;
+  const cfg = g.cfg;
+  job = { kind: "solution", search: new Extras.Search(R.newGame(cfg.seed, { recycles: 2, moveLimit: null, ...(cfg.options || {}) }), 60000) };
+  toast("…", 1500);
+}
+function stepJob(): void {
+  const g = app.game;
+  if (!job) return;
+  if (!g || app.flow !== "results") { job = null; return; }
+  const status = job.search.step(SEARCH_SLICE);
+  if (status === "running") return;
+  const done = job;
+  job = null;
+  if (done.kind === "solution") {
+    const s = done.search;
+    if (s.status !== "won") { toast(T("No winning line exists from here.")); return; }
+    const cfg = g.cfg;
+    startRound({ mode: "replay", label: "Solution replay", seed: cfg.seed, options: cfg.options, themeId: cfg.themeId, ranked: false, replay: true });
+    app.runner = { cmds: s.line.slice(), at: now() + 1, kind: "replay" };
+    return;
+  }
+  const n = done.search.result;
+  if (n == null || n <= 0) { toast(T("No winning line exists from here.")); return; }
+  for (let i = 0; i < n; i++) {
+    const next = R.applyCommand(g.state, { type: "undo" });
+    if ("error" in next) break;
+    g.state = next;
+    g.commands.push({ type: "undo" });
+  }
+  g.noRecord = true;
+  g.selection = [];
+  g.lastAct = now();
+  app.results = null;
+  app.flow = "active";
+  app.overlay = null;
+  app.openedFrame = frame().frame;
+  ui.setFocus(null);
+  persistSnapshot();
+  syncAll();
+  toast(T("Rewound to the last winnable position."));
+  announce(T("Rewound to the last winnable position."));
 }
 const randomSeed = (): number => Math.floor(Math.random() * 0xffffffff) >>> 0;
 export function startScoreChase(): void { startRound({ mode: "score", label: "Score chase", seed: randomSeed(), options: { recycles: 2 }, ranked: true }); }
 export function startPractice(d: (typeof C.DIFFICULTIES)[number]): void {
   const raw = app.seedText.trim();
+  const winnableOnly = platform.options.practiceWinnableOnly;
   let seed = randomSeed();
-  if (raw) {
+  if (winnableOnly) {
+    let catalog: number[];
+    try {
+      const data = files.readJson("assets/winning-deals.json");
+      if (!Array.isArray(data) || data.length < 2 || !data.every((n): n is number =>
+        typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 0xffffffff)) {
+        throw new Error("Invalid winning deal catalog");
+      }
+      catalog = data;
+    } catch {
+      toast(T("Winnable deals are unavailable."));
+      return;
+    }
+    if (raw) {
+      seed = Number(raw);
+      if (!/^\d{1,10}$/.test(raw) || !catalog.includes(seed)) {
+        toast(T("Seed not verified. Clear it for a winning deal."));
+        return;
+      }
+    } else {
+      seed = catalog[seed % catalog.length]!;
+    }
+    shownToast?.dismiss();
+    shownToast = null;
+  } else if (raw) {
     if (!/^\d{1,10}$/.test(raw)) toast(T("Seeds are numbers only — using a random deal."));
     else seed = parseInt(raw, 10) >>> 0;
   }
-  startRound({ mode: "practice", label: `Practice — ${d.label}`, seed, options: { recycles: d.recycles }, ranked: false });
+  startRound({ mode: "practice", label: `Practice — ${d.label}`, seed, options: { recycles: d.recycles }, ranked: false,
+    winnableOnly: winnableOnly ? true : undefined });
 }
 export function startChallenge(ch: (typeof C.CHALLENGES)[number]): void {
   startRound({ mode: "challenge", label: `Challenge — ${ch.name}`, seed: ch.seed, options: ch.mechanics, ranked: false });
@@ -403,6 +556,7 @@ export function resumeLast(): void {
   g.state = snap.state;
   g.commands = snap.commands || [];
   g.used = new Set(snap.used || []);
+  g.elapsed = snap.elapsed || 0;
   render.buildBoard(g.state, render.currentTheme()!);
   persistSnapshot(); // keep the resumable snapshot at the restored position
   syncAll();
@@ -446,7 +600,10 @@ export async function showLeaderboards(): Promise<void> {
   if (platform.signedIn()) {
     try {
       const entries = await platform.topEntries(20);
-      app.board = entries ? { entries } : { local: "none" };
+      const daily = entries ? await platform.topEntries(10, "daily").catch(() => null) : null;
+      const moves = entries ? await platform.topEntries(5, "daily-moves").catch(() => null) : null;
+      const time = entries ? await platform.topEntries(5, "daily-time").catch(() => null) : null;
+      app.board = entries ? { entries, daily, moves, time } : { local: "none" };
     } catch { app.board = { local: "unavailable" }; }
   } else app.board = { local: "local" };
 }
@@ -486,6 +643,7 @@ onAction((e) => {
   if (app.overlay || !app.game || !inRound()) return;
   switch (a) {
     case "undo": later(() => doCommand({ type: "undo" })); return;
+    case "redo": later(() => doCommand({ type: "redo" })); return;
     case "hint": later(doHint); return;
     case "draw": later(() => doCommand({ type: "draw" })); return;
     case "recycle": later(() => doCommand({ type: "recycle" })); return;
@@ -541,6 +699,8 @@ let hidden = false;
 onFixedUpdate(() => {
   if (hidden) return;
   clockMs += 1000 / 60;
+  const g = app.game;
+  if (g && app.flow === "active" && !app.overlay) g.elapsed += 1 / 60;
   audio.tick(now());
 });
 
@@ -585,7 +745,35 @@ onUpdate((dt) => {
   const t = now();
   app.toasts = app.toasts.filter((x) => x.until >= t);
   if (app.caption && app.caption.until < t) app.caption = null;
+  stepJob();
+  stepRound(t);
 });
+/** The round's timers: a running Auto finish or replay, and the hint for a player with nothing to pair. */
+function stepRound(t: number): void {
+  const g = app.game;
+  app.stuck = false;
+  if (!g || app.flow !== "active" || app.overlay) return;
+  const run = app.runner;
+  if (run) {
+    if (t < run.at) return;
+    const cmd = run.cmds.shift();
+    if (!cmd) { app.runner = null; return; }
+    run.at = t + 0.5;
+    if (!run.cmds.length) app.runner = null;
+    doCommand(cmd, true);
+    return;
+  }
+  if (t - g.lastAct < 2.5) return;
+  const acts = R.legalActions(g.state);
+  if (!acts.length || acts.some((a) => a.type === "remove")) return;
+  app.stuck = true;
+  if (g.hinted !== g.state.tick) {
+    g.hinted = g.state.tick;
+    const text = hintText();
+    toast(text, 3500);
+    announce(text);
+  }
+}
 onRender(__l10nRender(() => {
   const wasRound = inRound() && !app.overlay;
   drawScreens();

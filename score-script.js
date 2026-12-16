@@ -12,7 +12,10 @@
 
 // BOARDS:BEGIN — JSON, read by tools/leaderboards.mjs to create the boards.
 var BOARDS = {
-  "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 100000 }
+  "high-score": { "name": "High score", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 100000 },
+  "daily": { "name": "Daily seed — best score", "resetSchedule": "daily", "scoreType": "integer", "sortDirection": "desc", "minScore": 0, "maxScore": 100000 },
+  "daily-moves": { "name": "Daily seed — fewest moves", "resetSchedule": "daily", "scoreType": "integer", "sortDirection": "asc", "minScore": 1, "maxScore": 1000 },
+  "daily-time": { "name": "Daily seed — fastest clear", "resetSchedule": "daily", "scoreType": "time-ms", "sortDirection": "asc", "minScore": 1000, "maxScore": 36000000 }
 };
 // BOARDS:END
 
