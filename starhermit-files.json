@@ -135,7 +135,7 @@
     "favicon.png.ktx2": {"sha256": "69cd813fa7c04722cf6279d31408497c334b27b50d8fd2349999ae91db9a167f", "size": 87776},
     "icon.png": {"sha256": "f4badb45d6e35de889beddb36042e25357e088ab347b2bb41cfead1bc93735eb", "size": 5534},
     "icon.png.ktx2": {"sha256": "69cd813fa7c04722cf6279d31408497c334b27b50d8fd2349999ae91db9a167f", "size": 87776},
-    "index.html": {"sha256": "a2f598ae567dd99579eb26390f223d45de8a80cfa0c9ec635bd82fbf082fb955", "size": 1787},
+    "index.html": {"sha256": "2b00267cc265ab24291362b62cc4c7476f1c5693135cbe9d05138df6540b6d46", "size": 1787},
     "native/audio.ts": {"sha256": "8460d65a02f7dedfe95e3f6cea108a8fa2ee369595daaf8f4b396d8454edca7f", "size": 7109},
     "native/cursor.ts": {"sha256": "3228fe39fb52ef239cf8727274c09e6b426899a92739d4fd2096651a3aa73b4f", "size": 988},
     "native/game.ts": {"sha256": "c42b20cad5b8785d620647128f68eaf50138bcef2780128408aef15a7b30483e", "size": 6459},
@@ -164,7 +164,7 @@
     "sfx/undo-swoosh.opus": {"sha256": "041bd6042b1447eca7c8d707709e52a860f5196d7b80f1fa9460b4d4883a632b", "size": 12045},
     "sfx/waste-recycle.opus": {"sha256": "16f6dd354f9f9a86f75a09dbe74b4631d7bcbbe8f122ab73deb65112be2af8d1", "size": 34118},
     "sfx/win-fanfare.opus": {"sha256": "2119d526468c987084cf57ec5d03bb9d0d7093af651d01f9f7a7231f81771fbd", "size": 42297},
-    "starhermit.txt": {"sha256": "6280a16459cb57679da552d5d250e2b482b895345429346dd42425dc250b4879", "size": 2314}
+    "starhermit.txt": {"sha256": "363ef829cf6cb65aae0b8257edd52cd6f5860eb64415741fb5e6de0d3c518d69", "size": 2314}
   },
   "excluded": ["LICENSE.md", "app/package.json", "assets/localization/common.json", "assets/strings.json", "coverart.png", "data/", "game.js", "knownissues.md", "node_modules/", "out/", "package-lock.json", "package.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "spec.md", "test.js", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1
