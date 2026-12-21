@@ -166,6 +166,6 @@
     "sfx/win-fanfare.opus": {"sha256": "2119d526468c987084cf57ec5d03bb9d0d7093af651d01f9f7a7231f81771fbd", "size": 42297},
     "starhermit.txt": {"sha256": "363ef829cf6cb65aae0b8257edd52cd6f5860eb64415741fb5e6de0d3c518d69", "size": 2314}
   },
-  "excluded": ["LICENSE.md", "app/package.json", "assets/localization/common.json", "assets/strings.json", "coverart.png", "data/", "game.js", "knownissues.md", "node_modules/", "out/", "package-lock.json", "package.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "spec.md", "test.js", "tests/", "todo.md", "tools/", "tsconfig.json"],
+  "excluded": ["LICENSE.md", "app/package.json", "assets/localization/common.json", "assets/strings.json", "coverart.png", "game.js", "knownissues.md", "node_modules/", "package-lock.json", "package.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "spec.md", "test.js", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1
 }
